@@ -1,0 +1,762 @@
+import { CAFE_CONFIG } from "./config.js";
+
+// Views
+const authLoadingView = document.getElementById("auth-loading-view");
+const loginView = document.getElementById("login-view");
+const dashboardView = document.getElementById("dashboard-view");
+
+// Login elements
+const loginForm = document.getElementById("login-form");
+const loginPasswordEl = document.getElementById("login-password");
+const loginErrorEl = document.getElementById("login-error");
+const loginSubmitBtn = document.getElementById("login-submit-btn");
+
+// Dashboard shell elements
+const adminCafeNameEl = document.getElementById("admin-cafe-name");
+const adminCafeIdEl = document.getElementById("admin-cafe-id");
+const adminSidebarEl = document.getElementById("admin-sidebar");
+const sidebarBackdropEl = document.getElementById("sidebar-backdrop");
+const sidebarToggleBtn = document.getElementById("sidebar-toggle-btn");
+const logoutBtn = document.getElementById("logout-btn");
+const refreshMenuBtn = document.getElementById("refresh-menu-btn");
+const openAddModalBtn = document.getElementById("open-add-modal-btn");
+const cafeScopeNoticeEl = document.getElementById("cafe-scope-notice");
+
+// Stats
+const statTotalEl = document.getElementById("stat-total");
+const statAvailableEl = document.getElementById("stat-available");
+const statUnavailableEl = document.getElementById("stat-unavailable");
+
+// Filters & Table
+const menuCountLabelEl = document.getElementById("menu-count-label");
+const searchInputEl = document.getElementById("admin-search-input");
+const categoryFilterEl = document.getElementById("admin-category-filter");
+const tableLoadingEl = document.getElementById("table-loading");
+const tableErrorEl = document.getElementById("table-error");
+const tableErrorTextEl = document.getElementById("table-error-text");
+const retryLoadBtn = document.getElementById("retry-load-btn");
+const tableEmptyEl = document.getElementById("table-empty");
+const tableEmptyTextEl = document.getElementById("table-empty-text");
+const emptyAddBtn = document.getElementById("empty-add-btn");
+const tableWrapperEl = document.getElementById("table-wrapper");
+const menuTableBodyEl = document.getElementById("menu-table-body");
+
+// Add / Edit Modal
+const itemModalBackdrop = document.getElementById("item-modal-backdrop");
+const itemModal = document.getElementById("item-modal");
+const itemModalTitle = document.getElementById("item-modal-title");
+const closeItemModalBtn = document.getElementById("close-item-modal-btn");
+const cancelItemBtn = document.getElementById("cancel-item-btn");
+const itemForm = document.getElementById("item-form");
+const fieldNameEl = document.getElementById("field-name");
+const fieldCategoryEl = document.getElementById("field-category");
+const categorySuggestionsEl = document.getElementById("category-suggestions");
+const fieldPriceEl = document.getElementById("field-price");
+const fieldImageEl = document.getElementById("field-image");
+const fieldAvailableEl = document.getElementById("field-available");
+const imagePreviewBox = document.getElementById("image-preview-box");
+const imagePreviewStatus = document.getElementById("image-preview-status");
+const itemFormErrorEl = document.getElementById("item-form-error");
+const saveItemBtn = document.getElementById("save-item-btn");
+
+// Delete Modal
+const deleteModalBackdrop = document.getElementById("delete-modal-backdrop");
+const deleteModal = document.getElementById("delete-modal");
+const closeDeleteModalBtn = document.getElementById("close-delete-modal-btn");
+const cancelDeleteBtn = document.getElementById("cancel-delete-btn");
+const confirmDeleteBtn = document.getElementById("confirm-delete-btn");
+const deleteConfirmTextEl = document.getElementById("delete-confirm-text");
+
+const toastContainerEl = document.getElementById("toast-container");
+
+const state = {
+  cafeId: "cafe001",
+  items: [],
+  otherCafeCount: 0,
+  searchQuery: "",
+  categoryFilter: "All",
+  editingItemId: null,
+  deletingItem: null,
+  isSaving: false,
+};
+
+// -------------------------------------------------------------
+// Initialization & Session Check
+// -------------------------------------------------------------
+async function init() {
+  adminCafeNameEl.textContent = CAFE_CONFIG.cafeName || "Cafe Admin";
+  bindEvents();
+  await checkSession();
+}
+
+async function checkSession() {
+  showView("loading");
+  try {
+    const res = await fetch("/api/auth/session", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      showView("login");
+      return;
+    }
+
+    const data = await res.json();
+    if (data?.authenticated) {
+      state.cafeId = data.cafeId || "cafe001";
+      enterDashboard();
+    } else {
+      showView("login");
+    }
+  } catch {
+    showView("login");
+  }
+}
+
+function showView(view) {
+  authLoadingView.hidden = view !== "loading";
+  loginView.hidden = view !== "login";
+  dashboardView.hidden = view !== "dashboard";
+
+  if (view === "login") {
+    loginPasswordEl.value = "";
+    loginErrorEl.hidden = true;
+    loginPasswordEl.focus();
+  }
+}
+
+function enterDashboard() {
+  adminCafeIdEl.textContent = state.cafeId;
+  showView("dashboard");
+  loadMenuItems();
+}
+
+function handleUnauthorized(message = "Session expired. Please sign in again.") {
+  state.items = [];
+  closeItemModal();
+  closeDeleteModal();
+  showView("login");
+  loginErrorEl.textContent = message;
+  loginErrorEl.hidden = false;
+}
+
+// -------------------------------------------------------------
+// Authentication Handlers
+// -------------------------------------------------------------
+async function handleLoginSubmit(event) {
+  event.preventDefault();
+  loginErrorEl.hidden = true;
+
+  const password = loginPasswordEl.value;
+  if (!password) {
+    loginErrorEl.textContent = "Please enter the admin password.";
+    loginErrorEl.hidden = false;
+    return;
+  }
+
+  loginSubmitBtn.disabled = true;
+  loginSubmitBtn.textContent = "Signing in...";
+
+  try {
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      loginErrorEl.textContent = data.error || "Sign in failed.";
+      loginErrorEl.hidden = false;
+      return;
+    }
+
+    state.cafeId = data.cafeId || "cafe001";
+    loginPasswordEl.value = "";
+    enterDashboard();
+    showToast("Signed in to admin dashboard.", "success");
+  } catch {
+    loginErrorEl.textContent = "Network error while signing in.";
+    loginErrorEl.hidden = false;
+  } finally {
+    loginSubmitBtn.disabled = false;
+    loginSubmitBtn.textContent = "Sign In";
+  }
+}
+
+async function handleLogout() {
+  try {
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+    });
+  } catch {
+    // Proceed to clear client view regardless
+  }
+  state.items = [];
+  closeSidebar();
+  showView("login");
+  showToast("Signed out.");
+}
+
+// -------------------------------------------------------------
+// Menu API Operations
+// -------------------------------------------------------------
+async function loadMenuItems() {
+  tableLoadingEl.hidden = false;
+  tableErrorEl.hidden = true;
+  tableEmptyEl.hidden = true;
+  tableWrapperEl.hidden = true;
+  menuCountLabelEl.textContent = "Loading items...";
+
+  try {
+    const res = await fetch("/api/menu", {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+
+    if (res.status === 401) {
+      handleUnauthorized();
+      return;
+    }
+
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok || !payload.success) {
+      throw new Error(payload.error || `HTTP ${res.status}`);
+    }
+
+    state.items = Array.isArray(payload.data) ? payload.data : [];
+    state.otherCafeCount = Number(payload.otherCafeCount) || 0;
+
+    tableLoadingEl.hidden = true;
+    renderStats();
+    renderScopeNotice();
+    renderCategoryOptions();
+    renderTable();
+  } catch (err) {
+    tableLoadingEl.hidden = true;
+    tableErrorEl.hidden = false;
+    tableErrorTextEl.textContent = err.message || "Unable to fetch menu items.";
+    menuCountLabelEl.textContent = "Failed to load";
+  }
+}
+
+async function saveMenuItem(event) {
+  event.preventDefault();
+  if (state.isSaving) return;
+
+  itemFormErrorEl.hidden = true;
+  const payload = {
+    name: fieldNameEl.value.trim(),
+    category: fieldCategoryEl.value.trim(),
+    price: Number(fieldPriceEl.value),
+    image: fieldImageEl.value.trim(),
+    available: fieldAvailableEl.checked,
+  };
+
+  if (!payload.name) {
+    return showFormError("Item name is required.");
+  }
+  if (!payload.category) {
+    return showFormError("Category is required.");
+  }
+  if (!Number.isFinite(payload.price) || payload.price < 0) {
+    return showFormError("Enter a valid non-negative price in NPR.");
+  }
+  if (payload.image && !/^(https?:\/\/|images\/|\/images\/)/i.test(payload.image)) {
+    return showFormError("Image URL must start with https://, http://, or images/.");
+  }
+
+  const isEdit = state.editingItemId !== null;
+  const method = isEdit ? "PUT" : "POST";
+  if (isEdit) {
+    payload.id = state.editingItemId;
+  }
+
+  state.isSaving = true;
+  saveItemBtn.disabled = true;
+  saveItemBtn.textContent = isEdit ? "Updating..." : "Adding...";
+
+  try {
+    const res = await fetch("/api/menu", {
+      method,
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.status === 401) {
+      handleUnauthorized();
+      return;
+    }
+
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || !result.success) {
+      throw new Error(result.error || "Could not save menu item.");
+    }
+
+    closeItemModal();
+    showToast(isEdit ? "Menu item updated." : "Menu item added.", "success");
+    await loadMenuItems();
+  } catch (err) {
+    showFormError(err.message || "Failed to save item.");
+  } finally {
+    state.isSaving = false;
+    saveItemBtn.disabled = false;
+    saveItemBtn.textContent = "Save Item";
+  }
+}
+
+async function toggleItemAvailability(item, nextAvailable, checkboxEl, labelEl) {
+  checkboxEl.disabled = true;
+  try {
+    const res = await fetch("/api/menu", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: item.id, available: nextAvailable }),
+    });
+
+    if (res.status === 401) {
+      handleUnauthorized();
+      return;
+    }
+
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || !result.success) {
+      throw new Error(result.error || "Failed to update availability.");
+    }
+
+    item.available = nextAvailable;
+    labelEl.textContent = nextAvailable ? "Available" : "Sold out";
+    labelEl.className = `status-label ${nextAvailable ? "status-available" : "status-soldout"}`;
+    renderStats();
+    showToast(
+      `${item.name} marked ${nextAvailable ? "available" : "sold out"}.`,
+      "success"
+    );
+  } catch (err) {
+    checkboxEl.checked = !nextAvailable;
+    showToast(err.message || "Could not update availability.", "error");
+  } finally {
+    checkboxEl.disabled = false;
+  }
+}
+
+async function confirmDeleteItem() {
+  if (!state.deletingItem || state.isSaving) return;
+
+  state.isSaving = true;
+  confirmDeleteBtn.disabled = true;
+  confirmDeleteBtn.textContent = "Deleting...";
+
+  try {
+    const res = await fetch("/api/menu", {
+      method: "DELETE",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: state.deletingItem.id }),
+    });
+
+    if (res.status === 401) {
+      handleUnauthorized();
+      return;
+    }
+
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || !result.success) {
+      throw new Error(result.error || "Failed to delete item.");
+    }
+
+    const deletedName = state.deletingItem.name;
+    closeDeleteModal();
+    showToast(`Deleted "${deletedName}".`, "success");
+    await loadMenuItems();
+  } catch (err) {
+    showToast(err.message || "Could not delete item.", "error");
+  } finally {
+    state.isSaving = false;
+    confirmDeleteBtn.disabled = false;
+    confirmDeleteBtn.textContent = "Delete";
+  }
+}
+
+// -------------------------------------------------------------
+// Rendering
+// -------------------------------------------------------------
+function renderStats() {
+  const total = state.items.length;
+  const available = state.items.filter((i) => i.available !== false).length;
+  const unavailable = total - available;
+
+  statTotalEl.textContent = String(total);
+  statAvailableEl.textContent = String(available);
+  statUnavailableEl.textContent = String(unavailable);
+}
+
+function renderScopeNotice() {
+  if (state.otherCafeCount > 0) {
+    cafeScopeNoticeEl.hidden = false;
+    cafeScopeNoticeEl.textContent = `Showing items for ${state.cafeId}. Note: ${state.otherCafeCount} row(s) in Google Sheets have a different cafe_id and are hidden for isolation.`;
+  } else {
+    cafeScopeNoticeEl.hidden = true;
+  }
+}
+
+function renderCategoryOptions() {
+  const categories = [...new Set(state.items.map((i) => i.category).filter(Boolean))];
+  const current = state.categoryFilter;
+
+  categoryFilterEl.replaceChildren();
+  const allOpt = document.createElement("option");
+  allOpt.value = "All";
+  allOpt.textContent = "All Categories";
+  categoryFilterEl.appendChild(allOpt);
+
+  categorySuggestionsEl.replaceChildren();
+
+  for (const cat of categories) {
+    const opt = document.createElement("option");
+    opt.value = cat;
+    opt.textContent = cat;
+    categoryFilterEl.appendChild(opt);
+
+    const suggestion = document.createElement("option");
+    suggestion.value = cat;
+    categorySuggestionsEl.appendChild(suggestion);
+  }
+
+  state.categoryFilter = categories.includes(current) ? current : "All";
+  categoryFilterEl.value = state.categoryFilter;
+}
+
+function getFilteredItems() {
+  const q = state.searchQuery.trim().toLowerCase();
+  return state.items.filter((item) => {
+    const matchesCat =
+      state.categoryFilter === "All" || item.category === state.categoryFilter;
+    if (!matchesCat) return false;
+
+    if (!q) return true;
+    return (
+      item.name.toLowerCase().includes(q) ||
+      (item.category || "").toLowerCase().includes(q)
+    );
+  });
+}
+
+function formatPriceNpr(price) {
+  const num = Number(price) || 0;
+  return `NPR ${Number.isInteger(num) ? num : num.toFixed(2)}`;
+}
+
+function createTableThumb(item) {
+  if (item.image) {
+    const img = document.createElement("img");
+    img.className = "item-thumb";
+    img.src = item.image;
+    img.alt = item.name;
+    img.loading = "lazy";
+    img.addEventListener("error", () => {
+      const fallback = document.createElement("div");
+      fallback.className = "item-thumb";
+      fallback.textContent = "No img";
+      img.replaceWith(fallback);
+    });
+    return img;
+  }
+
+  const fallback = document.createElement("div");
+  fallback.className = "item-thumb";
+  fallback.textContent = "No img";
+  return fallback;
+}
+
+function renderTable() {
+  const filtered = getFilteredItems();
+  menuTableBodyEl.replaceChildren();
+
+  menuCountLabelEl.textContent =
+    filtered.length === 1 ? "1 item shown" : `${filtered.length} items shown`;
+
+  if (filtered.length === 0) {
+    tableWrapperEl.hidden = true;
+    tableEmptyEl.hidden = false;
+    tableEmptyTextEl.textContent =
+      state.items.length === 0
+        ? `No menu items found for ${state.cafeId}. Add your first item!`
+        : "No items match your search or category filter.";
+    return;
+  }
+
+  tableEmptyEl.hidden = true;
+  tableWrapperEl.hidden = false;
+
+  const fragment = document.createDocumentFragment();
+
+  for (const item of filtered) {
+    const tr = document.createElement("tr");
+
+    // Item column
+    const tdItem = document.createElement("td");
+    const cell = document.createElement("div");
+    cell.className = "item-cell";
+    const info = document.createElement("div");
+    const nameEl = document.createElement("div");
+    nameEl.className = "item-name";
+    nameEl.textContent = item.name;
+    const idMeta = document.createElement("div");
+    idMeta.className = "item-id-meta";
+    idMeta.textContent = `#${item.id}`;
+    info.append(nameEl, idMeta);
+    cell.append(createTableThumb(item), info);
+    tdItem.appendChild(cell);
+
+    // Category column
+    const tdCat = document.createElement("td");
+    const catBadge = document.createElement("span");
+    catBadge.className = "category-badge";
+    catBadge.textContent = item.category;
+    tdCat.appendChild(catBadge);
+
+    // Price column
+    const tdPrice = document.createElement("td");
+    tdPrice.className = "price-cell";
+    tdPrice.textContent = formatPriceNpr(item.price);
+
+    // Availability column
+    const tdAvail = document.createElement("td");
+    const toggleWrap = document.createElement("div");
+    toggleWrap.className = "toggle-wrap";
+
+    const switchLabel = document.createElement("label");
+    switchLabel.className = "switch";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = item.available !== false;
+    checkbox.setAttribute("aria-label", `Toggle availability for ${item.name}`);
+    const slider = document.createElement("span");
+    slider.className = "slider";
+    switchLabel.append(checkbox, slider);
+
+    const statusLabel = document.createElement("span");
+    statusLabel.className = `status-label ${
+      checkbox.checked ? "status-available" : "status-soldout"
+    }`;
+    statusLabel.textContent = checkbox.checked ? "Available" : "Sold out";
+
+    checkbox.addEventListener("change", () => {
+      toggleItemAvailability(item, checkbox.checked, checkbox, statusLabel);
+    });
+
+    toggleWrap.append(switchLabel, statusLabel);
+    tdAvail.appendChild(toggleWrap);
+
+    // Actions column
+    const tdActions = document.createElement("td");
+    tdActions.className = "col-actions";
+    const actionsDiv = document.createElement("div");
+    actionsDiv.className = "row-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn btn-outline btn-sm";
+    editBtn.textContent = "Edit";
+    editBtn.addEventListener("click", () => openEditModal(item));
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "btn btn-outline btn-sm";
+    deleteBtn.textContent = "Delete";
+    deleteBtn.addEventListener("click", () => openDeleteModal(item));
+
+    actionsDiv.append(editBtn, deleteBtn);
+    tdActions.appendChild(actionsDiv);
+
+    tr.append(tdItem, tdCat, tdPrice, tdAvail, tdActions);
+    fragment.appendChild(tr);
+  }
+
+  menuTableBodyEl.appendChild(fragment);
+}
+
+// -------------------------------------------------------------
+// Modals & Image Preview
+// -------------------------------------------------------------
+function showFormError(msg) {
+  itemFormErrorEl.textContent = msg;
+  itemFormErrorEl.hidden = false;
+}
+
+function updateImagePreview(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  imagePreviewBox.replaceChildren();
+
+  if (!url) {
+    const empty = document.createElement("span");
+    empty.className = "preview-empty-text";
+    empty.textContent = "No preview";
+    imagePreviewBox.appendChild(empty);
+    imagePreviewStatus.textContent = "Enter an image URL above to preview it here.";
+    return;
+  }
+
+  const img = document.createElement("img");
+  img.alt = "Menu item preview";
+  img.src = url;
+  imagePreviewStatus.textContent = "Loading preview...";
+
+  img.addEventListener("load", () => {
+    imagePreviewStatus.textContent = "Image preview loaded.";
+  });
+  img.addEventListener("error", () => {
+    imagePreviewBox.replaceChildren();
+    const errText = document.createElement("span");
+    errText.className = "preview-empty-text";
+    errText.textContent = "Invalid URL";
+    imagePreviewBox.appendChild(errText);
+    imagePreviewStatus.textContent = "Could not load an image from this URL.";
+  });
+
+  imagePreviewBox.appendChild(img);
+}
+
+function openAddModal() {
+  state.editingItemId = null;
+  itemModalTitle.textContent = "Add Menu Item";
+  saveItemBtn.textContent = "Add Item";
+  fieldNameEl.value = "";
+  fieldCategoryEl.value = "";
+  fieldPriceEl.value = "";
+  fieldImageEl.value = "";
+  fieldAvailableEl.checked = true;
+  itemFormErrorEl.hidden = true;
+  updateImagePreview("");
+
+  itemModalBackdrop.hidden = false;
+  itemModal.hidden = false;
+  fieldNameEl.focus();
+}
+
+function openEditModal(item) {
+  state.editingItemId = item.id;
+  itemModalTitle.textContent = `Edit ${item.name}`;
+  saveItemBtn.textContent = "Save Changes";
+  fieldNameEl.value = item.name;
+  fieldCategoryEl.value = item.category;
+  fieldPriceEl.value = String(item.price);
+  fieldImageEl.value = item.image || "";
+  fieldAvailableEl.checked = item.available !== false;
+  itemFormErrorEl.hidden = true;
+  updateImagePreview(item.image || "");
+
+  itemModalBackdrop.hidden = false;
+  itemModal.hidden = false;
+  fieldNameEl.focus();
+}
+
+function closeItemModal() {
+  itemModalBackdrop.hidden = true;
+  itemModal.hidden = true;
+  state.editingItemId = null;
+}
+
+function openDeleteModal(item) {
+  state.deletingItem = item;
+  deleteConfirmTextEl.textContent = `Are you sure you want to delete "${item.name}" (#${item.id})? This will permanently remove it from Google Sheets.`;
+  deleteModalBackdrop.hidden = false;
+  deleteModal.hidden = false;
+  confirmDeleteBtn.focus();
+}
+
+function closeDeleteModal() {
+  deleteModalBackdrop.hidden = true;
+  deleteModal.hidden = true;
+  state.deletingItem = null;
+}
+
+// -------------------------------------------------------------
+// Sidebar & Toasts
+// -------------------------------------------------------------
+function openSidebar() {
+  adminSidebarEl.classList.add("open");
+  sidebarBackdropEl.hidden = false;
+}
+
+function closeSidebar() {
+  adminSidebarEl.classList.remove("open");
+  sidebarBackdropEl.hidden = true;
+}
+
+function showToast(message, variant = "default") {
+  const toast = document.createElement("div");
+  toast.className = "toast";
+  if (variant === "success") toast.classList.add("toast-success");
+  if (variant === "error") toast.classList.add("toast-error");
+  toast.textContent = message;
+  toastContainerEl.appendChild(toast);
+
+  setTimeout(() => {
+    toast.remove();
+  }, 3500);
+}
+
+// -------------------------------------------------------------
+// Events
+// -------------------------------------------------------------
+function bindEvents() {
+  loginForm.addEventListener("submit", handleLoginSubmit);
+  logoutBtn.addEventListener("click", handleLogout);
+
+  sidebarToggleBtn.addEventListener("click", openSidebar);
+  sidebarBackdropEl.addEventListener("click", closeSidebar);
+
+  document.querySelectorAll(".nav-item[data-nav]").forEach((link) => {
+    link.addEventListener("click", () => {
+      document.querySelectorAll(".nav-item[data-nav]").forEach((el) => el.classList.remove("active"));
+      link.classList.add("active");
+      closeSidebar();
+    });
+  });
+
+  refreshMenuBtn.addEventListener("click", loadMenuItems);
+  retryLoadBtn.addEventListener("click", loadMenuItems);
+
+  openAddModalBtn.addEventListener("click", openAddModal);
+  emptyAddBtn.addEventListener("click", openAddModal);
+  closeItemModalBtn.addEventListener("click", closeItemModal);
+  cancelItemBtn.addEventListener("click", closeItemModal);
+  itemModalBackdrop.addEventListener("click", closeItemModal);
+
+  fieldImageEl.addEventListener("input", () => updateImagePreview(fieldImageEl.value));
+  itemForm.addEventListener("submit", saveMenuItem);
+
+  closeDeleteModalBtn.addEventListener("click", closeDeleteModal);
+  cancelDeleteBtn.addEventListener("click", closeDeleteModal);
+  deleteModalBackdrop.addEventListener("click", closeDeleteModal);
+  confirmDeleteBtn.addEventListener("click", confirmDeleteItem);
+
+  searchInputEl.addEventListener("input", () => {
+    state.searchQuery = searchInputEl.value;
+    renderTable();
+  });
+
+  categoryFilterEl.addEventListener("change", () => {
+    state.categoryFilter = categoryFilterEl.value;
+    renderTable();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      if (!itemModal.hidden) closeItemModal();
+      if (!deleteModal.hidden) closeDeleteModal();
+      closeSidebar();
+    }
+  });
+}
+
+init();

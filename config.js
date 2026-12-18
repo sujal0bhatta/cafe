@@ -10,10 +10,14 @@ export const CAFE_CONFIG = {
   // WhatsApp number WITH country code (no +, spaces, or dashes).
   // Examples:
   //   India (+91):  "919876543210"
+  //   Nepal (+977): "9779800000000"
   //   USA (+1):     "15551234567"
-  //   UK (+44):     "447700900123"
   whatsappNumber: "9779713300962",
 
   // Currency symbol shown next to prices on the menu
   currency: "₹",
+
+  // Deployed Google Apps Script Web App URL (/exec) returning menu JSON
+  menuApiUrl:
+    "https://script.google.com/macros/s/AKfycbxcUYvZsEH7fN8wRfMSiTDRLPSoT_dwOrPymYlr85xwgK_n83XjsPE-MsT24JZ7hvO3Zg/exec",
 };

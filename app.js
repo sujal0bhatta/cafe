@@ -1,5 +1,5 @@
 import { CAFE_CONFIG } from "./config.js";
-import menuItems from "./menu.js";
+import { fetchMenu } from "./menu.js";
 
 const STORAGE_KEY = "cafe_qr_menu_cart_v1";
 
@@ -11,6 +11,10 @@ const clearSearchBtn = document.getElementById("clear-search-btn");
 const categoryTabsEl = document.getElementById("category-tabs");
 const resultsCountEl = document.getElementById("results-count");
 const menuListEl = document.getElementById("menu-list");
+const menuLoadingEl = document.getElementById("menu-loading");
+const menuErrorEl = document.getElementById("menu-error");
+const menuErrorDetailEl = document.getElementById("menu-error-detail");
+const retryMenuBtn = document.getElementById("retry-menu-btn");
 const emptyStateEl = document.getElementById("empty-state");
 const resetFiltersBtn = document.getElementById("reset-filters-btn");
 
@@ -33,8 +37,9 @@ const cartDrawerFooterEl = document.getElementById("cart-drawer-footer");
 const cartDrawerTotalEl = document.getElementById("cart-drawer-total");
 const whatsappOrderBtn = document.getElementById("whatsapp-order-btn");
 
-// Lookup map for quick item resolution by ID
-const menuById = new Map(menuItems.map((item) => [item.id, item]));
+// Live menu data populated from Google Sheets via menu.js
+let menuItems = [];
+let menuById = new Map();
 
 const state = {
   tableNumber: readTableFromUrl(),
@@ -42,19 +47,58 @@ const state = {
   searchQuery: "",
   quantities: {},
   note: "",
+  isLoading: false,
+  loadError: null,
 };
 
 // -------------------------------------------------------------
-// Initialization
+// Initialization & Live Data Loading
 // -------------------------------------------------------------
-function init() {
+async function init() {
   applyConfig();
-  loadCartFromStorage();
   renderTableBadge();
-  renderCategoryTabs();
-  renderMenu();
-  updateCartUI();
   bindEvents();
+  await loadMenu();
+}
+
+async function loadMenu() {
+  state.isLoading = true;
+  state.loadError = null;
+  menuLoadingEl.hidden = false;
+  menuErrorEl.hidden = true;
+  emptyStateEl.hidden = true;
+  menuListEl.replaceChildren();
+  resultsCountEl.textContent = "Loading menu...";
+
+  try {
+    const items = await fetchMenu();
+    menuItems = items;
+    menuById = new Map(menuItems.map((item) => [String(item.id), item]));
+
+    state.isLoading = false;
+    menuLoadingEl.hidden = true;
+
+    // Validate stored cart against live Google Sheets availability/items
+    loadCartFromStorage();
+
+    // Reset active category if it no longer exists in the live sheet
+    const categories = getCategories();
+    if (!categories.includes(state.activeCategory)) {
+      state.activeCategory = "All";
+    }
+
+    renderCategoryTabs();
+    renderMenu();
+    updateCartUI();
+  } catch (err) {
+    state.isLoading = false;
+    state.loadError = err;
+    menuLoadingEl.hidden = true;
+    menuErrorEl.hidden = false;
+    resultsCountEl.textContent = "";
+    menuErrorDetailEl.textContent =
+      "Unable to reach the live menu right now. Please tap below to retry.";
+  }
 }
 
 function applyConfig() {
@@ -94,10 +138,9 @@ function loadCartFromStorage() {
     const validQuantities = {};
 
     for (const [idKey, qty] of Object.entries(savedQty)) {
-      const id = Number(idKey);
-      const item = menuById.get(id);
+      const item = menuById.get(String(idKey));
       if (item && item.available !== false && Number.isInteger(qty) && qty > 0) {
-        validQuantities[id] = qty;
+        validQuantities[String(item.id)] = qty;
       }
     }
 
@@ -243,7 +286,8 @@ function buildCardActionControl(item) {
     return disabledBtn;
   }
 
-  const qty = state.quantities[item.id] || 0;
+  const key = String(item.id);
+  const qty = state.quantities[key] || 0;
 
   if (qty === 0) {
     const addBtn = document.createElement("button");
@@ -251,7 +295,7 @@ function buildCardActionControl(item) {
     addBtn.className = "add-btn";
     addBtn.textContent = "+ Add";
     addBtn.setAttribute("aria-label", `Add ${item.name} to cart`);
-    addBtn.addEventListener("click", () => setItemQuantity(item.id, 1));
+    addBtn.addEventListener("click", () => setItemQuantity(key, 1));
     return addBtn;
   }
 
@@ -263,7 +307,7 @@ function buildCardActionControl(item) {
   minusBtn.className = "qty-btn";
   minusBtn.textContent = "−";
   minusBtn.setAttribute("aria-label", `Decrease quantity of ${item.name}`);
-  minusBtn.addEventListener("click", () => setItemQuantity(item.id, qty - 1));
+  minusBtn.addEventListener("click", () => setItemQuantity(key, qty - 1));
 
   const qtySpan = document.createElement("span");
   qtySpan.className = "qty-value";
@@ -274,20 +318,23 @@ function buildCardActionControl(item) {
   plusBtn.className = "qty-btn";
   plusBtn.textContent = "+";
   plusBtn.setAttribute("aria-label", `Increase quantity of ${item.name}`);
-  plusBtn.addEventListener("click", () => setItemQuantity(item.id, qty + 1));
+  plusBtn.addEventListener("click", () => setItemQuantity(key, qty + 1));
 
   stepper.append(minusBtn, qtySpan, plusBtn);
   return stepper;
 }
 
 function updateCardControlInPlace(itemId) {
-  const slot = menuListEl.querySelector(`[data-action-for="${itemId}"]`);
-  const item = menuById.get(itemId);
+  const key = String(itemId);
+  const slot = menuListEl.querySelector(`[data-action-for="${key}"]`);
+  const item = menuById.get(key);
   if (!slot || !item) return;
   slot.replaceChildren(buildCardActionControl(item));
 }
 
 function renderMenu() {
+  if (state.isLoading || state.loadError) return;
+
   const filtered = getFilteredItems();
   menuListEl.replaceChildren();
 
@@ -352,22 +399,23 @@ function renderMenu() {
 // Cart State & Rendering
 // -------------------------------------------------------------
 function setItemQuantity(itemId, nextQty) {
-  const item = menuById.get(itemId);
+  const key = String(itemId);
+  const item = menuById.get(key);
   if (!item || item.available === false) return;
 
   if (nextQty <= 0) {
-    delete state.quantities[itemId];
+    delete state.quantities[key];
   } else {
-    state.quantities[itemId] = nextQty;
+    state.quantities[key] = nextQty;
   }
 
   saveCartToStorage();
-  updateCardControlInPlace(itemId);
+  updateCardControlInPlace(key);
   updateCartUI();
 }
 
 function clearCart() {
-  const previousIds = Object.keys(state.quantities).map(Number);
+  const previousIds = Object.keys(state.quantities);
   state.quantities = {};
   state.note = "";
   orderNoteEl.value = "";
@@ -385,7 +433,7 @@ function getCartSummary() {
   let totalAmount = 0;
 
   for (const item of menuItems) {
-    const qty = state.quantities[item.id] || 0;
+    const qty = state.quantities[String(item.id)] || 0;
     if (qty > 0 && item.available !== false) {
       const lineTotal = item.price * qty;
       entries.push({ item, qty, lineTotal });
@@ -421,6 +469,7 @@ function updateCartUI() {
   if (!hasItems) return;
 
   for (const { item, qty, lineTotal } of entries) {
+    const key = String(item.id);
     const li = document.createElement("li");
     li.className = "cart-item-row";
 
@@ -448,7 +497,7 @@ function updateCartUI() {
     minusBtn.className = "cart-qty-btn";
     minusBtn.textContent = "−";
     minusBtn.setAttribute("aria-label", `Decrease quantity of ${item.name}`);
-    minusBtn.addEventListener("click", () => setItemQuantity(item.id, qty - 1));
+    minusBtn.addEventListener("click", () => setItemQuantity(key, qty - 1));
 
     const qtyNum = document.createElement("span");
     qtyNum.className = "cart-qty-num";
@@ -459,7 +508,7 @@ function updateCartUI() {
     plusBtn.className = "cart-qty-btn";
     plusBtn.textContent = "+";
     plusBtn.setAttribute("aria-label", `Increase quantity of ${item.name}`);
-    plusBtn.addEventListener("click", () => setItemQuantity(item.id, qty + 1));
+    plusBtn.addEventListener("click", () => setItemQuantity(key, qty + 1));
 
     stepper.append(minusBtn, qtyNum, plusBtn);
 
@@ -474,7 +523,7 @@ function updateCartUI() {
         <path d="M19 6l-1 14H6L5 6"></path>
       </svg>
     `;
-    removeBtn.addEventListener("click", () => setItemQuantity(item.id, 0));
+    removeBtn.addEventListener("click", () => setItemQuantity(key, 0));
 
     controls.append(stepper, removeBtn);
     li.append(info, controls);
@@ -568,6 +617,10 @@ function bindEvents() {
     clearSearchBtn.hidden = true;
     renderCategoryTabs();
     renderMenu();
+  });
+
+  retryMenuBtn.addEventListener("click", () => {
+    loadMenu();
   });
 
   openCartBtn.addEventListener("click", openCartDrawer);

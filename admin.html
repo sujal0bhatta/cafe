@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Cafe Admin Dashboard</title>
+  <link rel="stylesheet" href="admin.css" />
+</head>
+<body>
+  <!-- Initial Session Check -->
+  <div id="auth-loading-view" class="center-screen">
+    <div class="auth-card center-card">
+      <div class="spinner" aria-hidden="true"></div>
+      <p class="muted-text">Checking session...</p>
+    </div>
+  </div>
+
+  <!-- Login View -->
+  <main id="login-view" class="center-screen" hidden>
+    <section class="auth-card" aria-labelledby="login-title">
+      <div class="auth-brand">
+        <div class="brand-badge" aria-hidden="true">☕</div>
+        <div>
+          <h1 id="login-title" class="auth-title">Cafe Admin</h1>
+          <p class="auth-subtitle">Sign in to manage your live menu</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="auth-form" novalidate>
+        <div class="form-group">
+          <label for="login-password" class="form-label">Admin Password</label>
+          <input
+            id="login-password"
+            class="form-control"
+            type="password"
+            autocomplete="current-password"
+            placeholder="Enter admin password"
+            required
+          />
+        </div>
+
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+
+        <button id="login-submit-btn" class="btn btn-primary btn-full" type="submit">
+          Sign In
+        </button>
+      </form>
+
+      <div class="auth-footer">
+        <a href="index.html" class="text-link">&larr; Back to Customer Menu</a>
+      </div>
+    </section>
+  </main>
+
+  <!-- Admin Dashboard View -->
+  <div id="dashboard-view" class="admin-layout" hidden>
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+    <!-- Sidebar Navigation -->
+    <aside id="admin-sidebar" class="sidebar" aria-label="Admin Navigation">
+      <div class="sidebar-header">
+        <div class="brand-badge" aria-hidden="true">☕</div>
+        <div class="sidebar-brand-text">
+          <span id="admin-cafe-name" class="sidebar-brand-name">Cafe Admin</span>
+          <span id="admin-cafe-id" class="cafe-id-chip">cafe001</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <a href="#overview-section" class="nav-item active" data-nav="overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="9" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="5" rx="1"></rect>
+            <rect x="14" y="12" width="7" height="9" rx="1"></rect>
+            <rect x="3" y="16" width="7" height="5" rx="1"></rect>
+          </svg>
+          Overview
+        </a>
+        <a href="#menu-section" class="nav-item" data-nav="menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h10"></path>
+          </svg>
+          Menu Management
+        </a>
+        <a href="index.html" target="_blank" rel="noopener noreferrer" class="nav-item">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <line x1="10" y1="14" x2="21" y2="3"></line>
+          </svg>
+          View Live Menu
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="logout-btn" class="btn btn-outline btn-full" type="button">
+          Sign Out
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="sidebar-toggle-btn" class="icon-btn mobile-only" type="button" aria-label="Open navigation">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+          </button>
+          <div>
+            <h1 class="page-title">Menu Dashboard</h1>
+            <p class="page-subtitle">Changes sync directly to Google Sheets</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-menu-btn" class="btn btn-outline" type="button">
+            Refresh
+          </button>
+          <button id="open-add-modal-btn" class="btn btn-primary" type="button">
+            + Add Item
+          </button>
+        </div>
+      </header>
+
+      <main class="dashboard-content">
+        <!-- Info notice when sheet contains rows for other cafe_ids -->
+        <div id="cafe-scope-notice" class="info-banner" hidden></div>
+
+        <!-- Overview Stats -->
+        <section id="overview-section" class="stats-grid" aria-label="Menu overview">
+          <article class="stat-card">
+            <span class="stat-label">Total Menu Items</span>
+            <strong id="stat-total" class="stat-value">0</strong>
+          </article>
+          <article class="stat-card">
+            <span class="stat-label">Available Items</span>
+            <strong id="stat-available" class="stat-value stat-success">0</strong>
+          </article>
+          <article class="stat-card">
+            <span class="stat-label">Unavailable (Sold Out)</span>
+            <strong id="stat-unavailable" class="stat-value stat-muted">0</strong>
+          </article>
+        </section>
+
+        <!-- Menu Management -->
+        <section id="menu-section" class="panel">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Menu Items</h2>
+              <p id="menu-count-label" class="panel-subtitle">Loading items...</p>
+            </div>
+            <div class="filter-bar">
+              <div class="search-box">
+                <input
+                  id="admin-search-input"
+                  class="form-control"
+                  type="search"
+                  placeholder="Search items..."
+                  aria-label="Search menu items"
+                />
+              </div>
+              <select id="admin-category-filter" class="form-control select-control" aria-label="Filter by category">
+                <option value="All">All Categories</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Loading State -->
+          <div id="table-loading" class="state-box" hidden>
+            <div class="spinner" aria-hidden="true"></div>
+            <p class="muted-text">Loading menu items from Google Sheets...</p>
+          </div>
+
+          <!-- Error State -->
+          <div id="table-error" class="state-box" hidden>
+            <p class="state-title">Could not load menu items</p>
+            <p id="table-error-text" class="muted-text"></p>
+            <button id="retry-load-btn" class="btn btn-primary" type="button">Try Again</button>
+          </div>
+
+          <!-- Empty State -->
+          <div id="table-empty" class="state-box" hidden>
+            <p class="state-title">No menu items found</p>
+            <p id="table-empty-text" class="muted-text">Add your first item or adjust your filters.</p>
+            <button id="empty-add-btn" class="btn btn-primary" type="button">+ Add Item</button>
+          </div>
+
+          <!-- Items Table -->
+          <div id="table-wrapper" class="table-wrapper" hidden>
+            <table class="menu-table">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Category</th>
+                  <th>Price (NPR)</th>
+                  <th>Availability</th>
+                  <th class="col-actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="menu-table-body"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Add / Edit Item Modal -->
+  <div id="item-modal-backdrop" class="modal-backdrop" hidden></div>
+  <div
+    id="item-modal"
+    class="modal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="item-modal-title"
+    hidden
+  >
+    <div class="modal-header">
+      <h2 id="item-modal-title" class="modal-title">Add Menu Item</h2>
+      <button id="close-item-modal-btn" class="icon-btn" type="button" aria-label="Close modal">
+        &times;
+      </button>
+    </div>
+
+    <form id="item-form" class="modal-body" novalidate>
+      <div class="form-group">
+        <label for="field-name" class="form-label">Item Name</label>
+        <input
+          id="field-name"
+          class="form-control"
+          type="text"
+          maxlength="100"
+          placeholder="e.g. Cappuccino"
+          required
+        />
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="field-category" class="form-label">Category</label>
+          <input
+            id="field-category"
+            class="form-control"
+            type="text"
+            list="category-suggestions"
+            maxlength="60"
+            placeholder="e.g. Coffee"
+            required
+          />
+          <datalist id="category-suggestions"></datalist>
+        </div>
+
+        <div class="form-group">
+          <label for="field-price" class="form-label">Price (NPR)</label>
+          <input
+            id="field-price"
+            class="form-control"
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="150"
+            required
+          />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="field-image" class="form-label">Image URL</label>
+        <input
+          id="field-image"
+          class="form-control"
+          type="text"
+          maxlength="500"
+          placeholder="https://... or images/cappuccino.jpg"
+        />
+        <span class="field-hint">Paste an image URL (e.g. https://...) or a local path like images/cappuccino.jpg.</span>
+      </div>
+
+      <div class="image-preview-row">
+        <div id="image-preview-box" class="image-preview-box">
+          <span class="preview-empty-text">No preview</span>
+        </div>
+        <div class="preview-meta">
+          <span class="form-label">Image Preview</span>
+          <p id="image-preview-status" class="muted-text small-text">
+            Enter an image URL above to preview it here.
+          </p>
+        </div>
+      </div>
+
+      <label class="checkbox-row" for="field-available">
+        <input id="field-available" type="checkbox" checked />
+        <span>Available for customers to order</span>
+      </label>
+
+      <p id="item-form-error" class="form-error" role="alert" hidden></p>
+
+      <div class="modal-footer">
+        <button id="cancel-item-btn" class="btn btn-outline" type="button">Cancel</button>
+        <button id="save-item-btn" class="btn btn-primary" type="submit">Save Item</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="delete-modal-backdrop" class="modal-backdrop" hidden></div>
+  <div
+    id="delete-modal"
+    class="modal modal-sm"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="delete-modal-title"
+    hidden
+  >
+    <div class="modal-header">
+      <h2 id="delete-modal-title" class="modal-title">Delete Item</h2>
+      <button id="close-delete-modal-btn" class="icon-btn" type="button" aria-label="Close modal">
+        &times;
+      </button>
+    </div>
+    <div class="modal-body">
+      <p id="delete-confirm-text" class="confirm-text">
+        Are you sure you want to delete this item?
+      </p>
+      <div class="modal-footer">
+        <button id="cancel-delete-btn" class="btn btn-outline" type="button">Cancel</button>
+        <button id="confirm-delete-btn" class="btn btn-danger" type="button">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="admin.js"></script>
+</body>
+</html>

@@ -62,6 +62,17 @@
 
       <section id="menu-list" class="menu-list" aria-live="polite"></section>
 
+      <div id="menu-loading" class="menu-loading" hidden>
+        <div class="loading-spinner" aria-hidden="true"></div>
+        <p class="empty-title">Loading today's menu...</p>
+      </div>
+
+      <div id="menu-error" class="empty-state" hidden>
+        <p class="empty-title">Could not load menu</p>
+        <p id="menu-error-detail" class="empty-subtitle">Please check your connection and try again.</p>
+        <button id="retry-menu-btn" class="reset-btn" type="button">Try again</button>
+      </div>
+
       <div id="empty-state" class="empty-state" hidden>
         <p class="empty-title">No items found</p>
         <p class="empty-subtitle">Try a different search or choose another category.</p>

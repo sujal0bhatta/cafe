@@ -1,97 +1,80 @@
 // =============================================================
-// MENU DATA
+// MENU DATA LOADER (Google Sheets via Apps Script Web App)
 // =============================================================
-// How to ADD an item:
-//   1. Copy any object block below (everything from { to },).
-//   2. Give it a new unique `id` number (e.g. 9, 10, ...).
-//   3. Set `name`, `category`, `price`, `image`, and `available`.
-//   4. Drop the matching photo inside the `images/` folder.
-//
-// How to REMOVE an item:
-//   Delete its { ... }, block from this list.
-//
-// How to mark an item SOLD OUT:
-//   Change `available: true` to `available: false`.
+// Fetches live menu data from the configured Apps Script URL
+// so edits in Google Sheets appear on refresh with no redeploy.
 // =============================================================
 
-export default [
-  // --- Coffee ---
-  {
-    id: 1, // Unique ID for this item (do not repeat IDs)
-    name: "Cappuccino", // Item title shown on the card
-    category: "Coffee", // Creates/matches a category filter tab automatically
-    price: 150, // Numeric price (currency symbol comes from config.js)
-    image: "images/cappuccino.jpg", // Photo path inside the images/ folder
-    available: true, // Set to false to show "Sold out" and disable ordering
-  },
-  {
-    id: 2,
-    name: "Iced Caramel Latte",
-    category: "Coffee",
-    price: 180,
-    image: "images/iced-latte.jpg",
-    available: true,
-  },
+import { CAFE_CONFIG } from "./config.js";
 
-  // --- Tea & Cold Drinks ---
-  {
-    id: 3,
-    name: "Matcha Latte",
-    category: "Tea & More",
-    price: 170,
-    image: "images/matcha-latte.jpg",
-    available: true,
-  },
-  {
-    id: 4,
-    name: "Berry Smoothie",
-    category: "Cold Drinks",
-    price: 190,
-    image: "images/berry-smoothie.jpg",
-    available: true,
-  },
+function parseAvailability(value) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (!normalized) return true;
+    return !["false", "no", "0", "sold out", "unavailable"].includes(normalized);
+  }
+  return true;
+}
 
-  // --- Bakery ---
-  {
-    id: 5,
-    name: "Butter Croissant",
-    category: "Bakery",
-    price: 110,
-    image: "images/croissant.jpg",
-    available: true,
-  },
-  {
-    id: 6,
-    name: "Brownie",
-    category: "Bakery",
-    price: 120,
-    image: "images/brownie.jpg",
-    available: true,
-  },
-  {
-    id: 7,
-    name: "Blueberry Cheesecake",
-    category: "Bakery",
-    price: 200,
-    image: "images/cheesecake.jpg",
-    available: false, // Example of a sold-out item
-  },
+export function normalizeMenuItem(raw, index = 0) {
+  if (!raw || typeof raw !== "object") return null;
 
-  // --- Snacks ---
-  {
-    id: 8,
-    name: "Avocado Toast",
-    category: "Snacks",
-    price: 220,
-    image: "images/avocado-toast.jpg",
-    available: true,
-  },
-  {
-    id: 9,
-    name: "Chicken Chowmin",
-    category: "Snacks",
-    price: 160,
-    image: "images/chicken-chowmin.jpg",
-    available: true,
-  },
-];
+  const name = String(raw.name ?? "").trim();
+  if (!name) return null;
+
+  const numericId = Number(raw.id);
+  const id =
+    raw.id !== undefined && raw.id !== "" && Number.isFinite(numericId)
+      ? numericId
+      : String(raw.id ?? raw.cafe_id ?? index + 1);
+
+  const parsedPrice = Number(raw.price);
+  const price = Number.isFinite(parsedPrice) && parsedPrice >= 0 ? parsedPrice : 0;
+
+  return {
+    id,
+    cafe_id: raw.cafe_id ? String(raw.cafe_id).trim() : "",
+    name,
+    category: String(raw.category ?? "Menu").trim() || "Menu",
+    price,
+    image: String(raw.image ?? "").trim(),
+    available: parseAvailability(raw.available),
+  };
+}
+
+export async function fetchMenu(apiUrl = CAFE_CONFIG.menuApiUrl) {
+  if (!apiUrl) {
+    throw new Error("Missing menuApiUrl in config.js");
+  }
+
+  // Append a timestamp query param (and omit custom headers) so browser
+  // fetch follows the Apps Script 302 redirect cleanly without CORS preflight.
+  const requestUrl = new URL(apiUrl);
+  requestUrl.searchParams.set("_t", String(Date.now()));
+
+  const response = await fetch(requestUrl.toString(), {
+    method: "GET",
+    redirect: "follow",
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw new Error(`Menu API returned HTTP ${response.status}`);
+  }
+
+  const payload = await response.json();
+  if (payload && payload.success === false) {
+    throw new Error(payload.error || "Menu API reported an error");
+  }
+
+  const rows = Array.isArray(payload) ? payload : payload?.data;
+  if (!Array.isArray(rows)) {
+    throw new Error("Unexpected menu JSON format from Apps Script");
+  }
+
+  return rows
+    .map((row, index) => normalizeMenuItem(row, index))
+    .filter(Boolean);
+}

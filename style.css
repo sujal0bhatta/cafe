@@ -483,7 +483,31 @@ button {
   font-weight: 750;
 }
 
-/* Empty State */
+/* Empty, Loading & Error States */
+.menu-loading {
+  text-align: center;
+  padding: 42px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.loading-spinner {
+  width: 34px;
+  height: 34px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  border: 3px solid var(--surface-alt);
+  border-top-color: var(--accent);
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .empty-state {
   text-align: center;
   padding: 42px 20px;
