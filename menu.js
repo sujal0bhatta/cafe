@@ -86,4 +86,12 @@ export default [
     image: "images/avocado-toast.jpg",
     available: true,
   },
+  {
+    id: 9,
+    name: "Chicken Chowmin",
+    category: "Snacks",
+    price: 160,
+    image: "images/chicken-chowmin.jpg",
+    available: true,
+  },
 ];
