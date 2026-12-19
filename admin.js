@@ -29,6 +29,9 @@ const logoutBtn = document.getElementById("logout-btn");
 const refreshMenuBtn = document.getElementById("refresh-menu-btn");
 const openAddModalBtn = document.getElementById("open-add-modal-btn");
 const cafeScopeNoticeEl = document.getElementById("cafe-scope-notice");
+const overviewSectionEl = document.getElementById("overview-section");
+const menuSectionEl = document.getElementById("menu-section");
+const securitySectionEl = document.getElementById("security-section");
 
 // Stats
 const statTotalEl = document.getElementById("stat-total");
@@ -98,6 +101,7 @@ const state = {
   isUploadingImage: false,
   activeUploadXhr: null,
   localPreviewObjectUrl: null,
+  activeSection: "overview",
 };
 
 const ALLOWED_IMAGE_TYPES = new Set([
@@ -156,6 +160,7 @@ function showView(view) {
 
 function enterDashboard() {
   adminCafeIdEl.textContent = state.cafeId;
+  setActiveSection("overview");
   showView("dashboard");
   loadMenuItems();
 }
@@ -496,7 +501,7 @@ function renderStats() {
 }
 
 function renderScopeNotice() {
-  if (state.otherCafeCount > 0) {
+  if (state.otherCafeCount > 0 && state.activeSection !== "security") {
     cafeScopeNoticeEl.hidden = false;
     cafeScopeNoticeEl.textContent = `Showing items for ${state.cafeId}. Note: ${state.otherCafeCount} row(s) in Google Sheets have a different cafe_id and are hidden for isolation.`;
   } else {
@@ -954,6 +959,26 @@ function closeDeleteModal() {
 // -------------------------------------------------------------
 // Sidebar & Toasts
 // -------------------------------------------------------------
+function setActiveSection(section) {
+  const validSections = ["overview", "menu", "security"];
+  const target = validSections.includes(section) ? section : "overview";
+  state.activeSection = target;
+
+  overviewSectionEl.hidden = target !== "overview";
+  menuSectionEl.hidden = target === "security";
+  securitySectionEl.hidden = target !== "security";
+
+  const isSecurity = target === "security";
+  refreshMenuBtn.hidden = isSecurity;
+  openAddModalBtn.hidden = isSecurity;
+  renderScopeNotice();
+
+  document.querySelectorAll(".nav-item[data-nav]").forEach((el) => {
+    const isMatch = el.dataset.nav === target;
+    el.classList.toggle("active", isMatch);
+  });
+}
+
 function openSidebar() {
   adminSidebarEl.classList.add("open");
   sidebarBackdropEl.hidden = false;
@@ -989,9 +1014,9 @@ function bindEvents() {
   sidebarBackdropEl.addEventListener("click", closeSidebar);
 
   document.querySelectorAll(".nav-item[data-nav]").forEach((link) => {
-    link.addEventListener("click", () => {
-      document.querySelectorAll(".nav-item[data-nav]").forEach((el) => el.classList.remove("active"));
-      link.classList.add("active");
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      setActiveSection(link.dataset.nav);
       closeSidebar();
     });
   });
