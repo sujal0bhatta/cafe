@@ -99,9 +99,17 @@ function doPost(e) {
       });
     }
 
+    var action = String(payload.action || "").trim().toLowerCase();
+
+    if (action === "getadminpasswordhash") {
+      return handleGetAdminPasswordHash_(props, cafeId);
+    }
+    if (action === "setadminpasswordhash") {
+      return handleSetAdminPasswordHash_(props, cafeId, payload);
+    }
+
     var sheet = getMenuSheet_();
     var headerMap = getHeaderMap_(sheet);
-    var action = String(payload.action || "").trim().toLowerCase();
 
     if (action === "create") {
       return handleCreate_(sheet, headerMap, cafeId, payload.item);
@@ -126,6 +134,60 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function handleGetAdminPasswordHash_(props, cafeId) {
+  if (!/^[a-zA-Z0-9_-]{1,50}$/.test(cafeId)) {
+    return jsonResponse_({ success: false, statusCode: 400, error: "Invalid cafe_id format" });
+  }
+
+  var hash = props.getProperty("ADMIN_PASSWORD_HASH_" + cafeId);
+  var version = props.getProperty("ADMIN_PASSWORD_VERSION_" + cafeId);
+
+  if (hash) {
+    return jsonResponse_({
+      success: true,
+      data: {
+        hasPasswordHash: true,
+        passwordHash: String(hash),
+        passwordVersion: String(version || "custom"),
+      },
+    });
+  }
+
+  return jsonResponse_({
+    success: true,
+    data: {
+      hasPasswordHash: false,
+      passwordHash: null,
+      passwordVersion: "env",
+    },
+  });
+}
+
+function handleSetAdminPasswordHash_(props, cafeId, payload) {
+  if (!/^[a-zA-Z0-9_-]{1,50}$/.test(cafeId)) {
+    return jsonResponse_({ success: false, statusCode: 400, error: "Invalid cafe_id format" });
+  }
+
+  var passwordHash = String(payload.passwordHash || "").trim();
+  var parts = passwordHash.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt" || !parts[1] || !parts[2]) {
+    return jsonResponse_({ success: false, statusCode: 400, error: "Invalid password hash format" });
+  }
+
+  var passwordVersion = String(payload.passwordVersion || new Date().getTime()).trim();
+  props.setProperty("ADMIN_PASSWORD_HASH_" + cafeId, passwordHash);
+  props.setProperty("ADMIN_PASSWORD_VERSION_" + cafeId, passwordVersion);
+
+  return jsonResponse_({
+    success: true,
+    data: {
+      updated: true,
+      cafe_id: cafeId,
+      passwordVersion: passwordVersion,
+    },
+  });
 }
 
 function handleCreate_(sheet, headerMap, cafeId, rawItem) {

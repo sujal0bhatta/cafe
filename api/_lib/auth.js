@@ -155,17 +155,64 @@ function buildClearSessionCookie(req) {
   return buildSessionCookie("", req, 0);
 }
 
-function createSessionToken(cafeId, secret) {
+function createSessionToken(cafeId, secret, passwordVersion = "env") {
   const now = Date.now();
   return signToken(
     {
       sub: "admin",
       cafeId,
+      pwv: String(passwordVersion || "env"),
       iat: now,
       exp: now + SESSION_TTL_SECONDS * 1000,
     },
     secret
   );
+}
+
+function scryptAsync(password, salt) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (err, derivedKey) => {
+      if (err) reject(err);
+      else resolve(derivedKey);
+    });
+  });
+}
+
+async function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derivedKey = await scryptAsync(String(password), salt);
+  return `scrypt$${salt}$${derivedKey.toString("hex")}`;
+}
+
+async function verifyPasswordHash(password, storedHash) {
+  if (!storedHash || typeof storedHash !== "string") return false;
+  const parts = storedHash.split("$");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+
+  const [, salt, keyHex] = parts;
+  if (!salt || !keyHex) return false;
+
+  try {
+    const expectedBuf = Buffer.from(keyHex, "hex");
+    const derivedBuf = await scryptAsync(String(password), salt);
+    if (expectedBuf.length !== derivedBuf.length) return false;
+    return crypto.timingSafeEqual(expectedBuf, derivedBuf);
+  } catch {
+    return false;
+  }
+}
+
+function validateNewPassword(password) {
+  if (typeof password !== "string" || password.length < 8) {
+    return { valid: false, error: "New password must be at least 8 characters long." };
+  }
+  if (password.length > 128) {
+    return { valid: false, error: "New password must be 128 characters or fewer." };
+  }
+  if (!/[a-zA-Z]/.test(password) || !/\d/.test(password)) {
+    return { valid: false, error: "New password must include at least one letter and one number." };
+  }
+  return { valid: true };
 }
 
 function getAuthenticatedSession(req) {
@@ -272,18 +319,38 @@ async function fetchAppsScriptMenu(appsScriptUrl) {
   return rows;
 }
 
-async function postToAppsScript(appsScriptUrl, payload) {
-  const response = await fetch(appsScriptUrl, {
-    method: "POST",
-    redirect: "follow",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
+async function postToAppsScript(appsScriptUrl, payload, { timeoutMs = 12000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let response;
+  try {
+    response = await fetch(appsScriptUrl, {
+      method: "POST",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      const timeoutErr = new Error("Google Apps Script request timed out. Please try again.");
+      timeoutErr.statusCode = 504;
+      throw timeoutErr;
+    }
+    const netErr = new Error("Unable to reach Google Apps Script backend.");
+    netErr.statusCode = 502;
+    throw netErr;
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!response.ok) {
-    throw new Error(`Apps Script write failed with HTTP ${response.status}`);
+    const httpErr = new Error(`Apps Script write failed with HTTP ${response.status}`);
+    httpErr.statusCode = 502;
+    throw httpErr;
   }
 
   const text = await response.text();
@@ -291,7 +358,9 @@ async function postToAppsScript(appsScriptUrl, payload) {
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error("Apps Script did not return valid JSON. Ensure doPost() is deployed.");
+    const parseErr = new Error("Apps Script did not return valid JSON. Ensure doPost() is deployed.");
+    parseErr.statusCode = 502;
+    throw parseErr;
   }
 
   if (!parsed || parsed.success === false) {
@@ -303,13 +372,83 @@ async function postToAppsScript(appsScriptUrl, payload) {
   return parsed;
 }
 
+async function fetchStoredPasswordState(config) {
+  if (!config.appsScriptUrl || !config.appsScriptSecret) {
+    const err = new Error("Server authentication backend is not configured.");
+    err.statusCode = 500;
+    throw err;
+  }
+
+  const result = await postToAppsScript(config.appsScriptUrl, {
+    action: "getAdminPasswordHash",
+    apiSecret: config.appsScriptSecret,
+    cafe_id: config.cafeId,
+  });
+
+  const data = result?.data;
+  if (!data || typeof data.hasPasswordHash !== "boolean") {
+    const err = new Error("Invalid password state response from Apps Script.");
+    err.statusCode = 502;
+    throw err;
+  }
+
+  if (data.hasPasswordHash) {
+    if (!data.passwordHash || typeof data.passwordHash !== "string") {
+      const err = new Error("Stored password hash is missing or corrupted.");
+      err.statusCode = 502;
+      throw err;
+    }
+    return {
+      hasPasswordHash: true,
+      passwordHash: data.passwordHash,
+      passwordVersion: String(data.passwordVersion || "custom"),
+    };
+  }
+
+  return {
+    hasPasswordHash: false,
+    passwordHash: null,
+    passwordVersion: "env",
+  };
+}
+
+async function verifyAdminPassword(password, config) {
+  // Fail securely if Apps Script cannot be reached; never fall back to ADMIN_PASSWORD on error
+  const storedState = await fetchStoredPasswordState(config);
+
+  if (storedState.hasPasswordHash) {
+    const valid = await verifyPasswordHash(password, storedState.passwordHash);
+    return {
+      valid,
+      hasCustomHash: true,
+      passwordVersion: storedState.passwordVersion,
+    };
+  }
+
+  // Only use ADMIN_PASSWORD when Apps Script explicitly confirms no custom hash exists
+  if (!config.adminPassword) {
+    const err = new Error("ADMIN_PASSWORD is not configured on the server.");
+    err.statusCode = 500;
+    throw err;
+  }
+
+  const valid = Boolean(password) && timingSafeEqualStrings(password, config.adminPassword);
+  return {
+    valid,
+    hasCustomHash: false,
+    passwordVersion: "env",
+  };
+}
+
 module.exports = {
   buildClearSessionCookie,
   buildSessionCookie,
   createSessionToken,
   fetchAppsScriptMenu,
+  fetchStoredPasswordState,
   getAuthenticatedSession,
   getRequiredConfig,
+  hashPassword,
   parseAvailability,
   postToAppsScript,
   readJsonBody,
@@ -317,4 +456,7 @@ module.exports = {
   sendJson,
   timingSafeEqualStrings,
   validateItemInput,
+  validateNewPassword,
+  verifyAdminPassword,
+  verifyPasswordHash,
 };

@@ -11,6 +11,14 @@ const loginPasswordEl = document.getElementById("login-password");
 const loginErrorEl = document.getElementById("login-error");
 const loginSubmitBtn = document.getElementById("login-submit-btn");
 
+// Change Password elements
+const changePasswordForm = document.getElementById("change-password-form");
+const currentPasswordEl = document.getElementById("current-password");
+const newPasswordEl = document.getElementById("new-password");
+const confirmPasswordEl = document.getElementById("confirm-password");
+const changePasswordErrorEl = document.getElementById("change-password-error");
+const changePasswordBtn = document.getElementById("change-password-btn");
+
 // Dashboard shell elements
 const adminCafeNameEl = document.getElementById("admin-cafe-name");
 const adminCafeIdEl = document.getElementById("admin-cafe-id");
@@ -219,6 +227,76 @@ async function handleLogout() {
   closeSidebar();
   showView("login");
   showToast("Signed out.");
+}
+
+async function handleChangePasswordSubmit(event) {
+  event.preventDefault();
+  changePasswordErrorEl.hidden = true;
+
+  const currentPassword = currentPasswordEl.value;
+  const newPassword = newPasswordEl.value;
+  const confirmPassword = confirmPasswordEl.value;
+
+  if (!currentPassword) {
+    return showChangePasswordError("Please enter your current password.");
+  }
+  if (newPassword.length < 8 || !/[a-zA-Z]/.test(newPassword) || !/\d/.test(newPassword)) {
+    return showChangePasswordError(
+      "New password must be at least 8 characters and include a letter and a number."
+    );
+  }
+  if (newPassword !== confirmPassword) {
+    return showChangePasswordError("New password and confirmation do not match.");
+  }
+  if (newPassword === currentPassword) {
+    return showChangePasswordError("New password must be different from your current password.");
+  }
+
+  changePasswordBtn.disabled = true;
+  changePasswordBtn.textContent = "Updating...";
+
+  try {
+    const res = await fetch("/api/auth/change-password", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        currentPassword,
+        newPassword,
+        confirmPassword,
+      }),
+    });
+
+    if (res.status === 401) {
+      const errData = await res.json().catch(() => ({}));
+      if (errData?.error && errData.error.toLowerCase().includes("current password")) {
+        return showChangePasswordError(errData.error);
+      }
+      handleUnauthorized();
+      return;
+    }
+
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || !result.success) {
+      return showChangePasswordError(result.error || "Could not update password.");
+    }
+
+    currentPasswordEl.value = "";
+    newPasswordEl.value = "";
+    confirmPasswordEl.value = "";
+    handleUnauthorized("Password updated. Please sign in with your new password.");
+    showToast("Password changed. Please sign in again.", "success");
+  } catch {
+    showChangePasswordError("Network error while updating password. Please try again.");
+  } finally {
+    changePasswordBtn.disabled = false;
+    changePasswordBtn.textContent = "Update Password";
+  }
+}
+
+function showChangePasswordError(msg) {
+  changePasswordErrorEl.textContent = msg;
+  changePasswordErrorEl.hidden = false;
 }
 
 // -------------------------------------------------------------
@@ -905,6 +983,7 @@ function showToast(message, variant = "default") {
 function bindEvents() {
   loginForm.addEventListener("submit", handleLoginSubmit);
   logoutBtn.addEventListener("click", handleLogout);
+  changePasswordForm.addEventListener("submit", handleChangePasswordSubmit);
 
   sidebarToggleBtn.addEventListener("click", openSidebar);
   sidebarBackdropEl.addEventListener("click", closeSidebar);

@@ -508,6 +508,20 @@ button {
   gap: 12px;
 }
 
+.security-form {
+  padding: 18px;
+  max-width: 640px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.security-form-actions {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 2px;
+}
+
 .panel-title {
   margin: 0;
   font-size: 1.05rem;

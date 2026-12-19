@@ -4,7 +4,7 @@ const {
   getRequiredConfig,
   readJsonBody,
   sendJson,
-  timingSafeEqualStrings,
+  verifyAdminPassword,
 } = require("../_lib/auth");
 
 module.exports = async function handler(req, res) {
@@ -13,10 +13,10 @@ module.exports = async function handler(req, res) {
   }
 
   const config = getRequiredConfig();
-  if (!config.adminPassword || !config.sessionSecret) {
+  if (!config.sessionSecret || !config.appsScriptUrl || !config.appsScriptSecret) {
     return sendJson(res, 500, {
       success: false,
-      error: "Server authentication is not configured. Set ADMIN_PASSWORD and APPS_SCRIPT_SECRET in Vercel.",
+      error: "Server authentication is not configured. Check Vercel environment variables.",
     });
   }
 
@@ -28,11 +28,29 @@ module.exports = async function handler(req, res) {
   }
 
   const password = typeof body?.password === "string" ? body.password : "";
-  if (!password || !timingSafeEqualStrings(password, config.adminPassword)) {
+  if (!password) {
     return sendJson(res, 401, { success: false, error: "Invalid password." });
   }
 
-  const token = createSessionToken(config.cafeId, config.sessionSecret);
+  let authResult;
+  try {
+    authResult = await verifyAdminPassword(password, config);
+  } catch (err) {
+    return sendJson(res, err.statusCode || 502, {
+      success: false,
+      error: err.message || "Authentication service unavailable. Please try again.",
+    });
+  }
+
+  if (!authResult.valid) {
+    return sendJson(res, 401, { success: false, error: "Invalid password." });
+  }
+
+  const token = createSessionToken(
+    config.cafeId,
+    config.sessionSecret,
+    authResult.passwordVersion
+  );
   const cookie = buildSessionCookie(token, req);
 
   return sendJson(
