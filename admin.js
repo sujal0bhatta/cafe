@@ -53,6 +53,15 @@ const fieldCategoryEl = document.getElementById("field-category");
 const categorySuggestionsEl = document.getElementById("category-suggestions");
 const fieldPriceEl = document.getElementById("field-price");
 const fieldImageEl = document.getElementById("field-image");
+const fieldImageFileEl = document.getElementById("field-image-file");
+const chooseImageBtn = document.getElementById("choose-image-btn");
+const uploadFileNameEl = document.getElementById("upload-file-name");
+const uploadProgressWrapEl = document.getElementById("upload-progress-wrap");
+const uploadProgressBarRoleEl = document.getElementById("upload-progress-bar-role");
+const uploadProgressBarEl = document.getElementById("upload-progress-bar");
+const uploadProgressTextEl = document.getElementById("upload-progress-text");
+const uploadErrorTextEl = document.getElementById("upload-error-text");
+const fallbackUrlDetailsEl = document.getElementById("fallback-url-details");
 const fieldAvailableEl = document.getElementById("field-available");
 const imagePreviewBox = document.getElementById("image-preview-box");
 const imagePreviewStatus = document.getElementById("image-preview-status");
@@ -78,7 +87,17 @@ const state = {
   editingItemId: null,
   deletingItem: null,
   isSaving: false,
+  isUploadingImage: false,
+  activeUploadXhr: null,
+  localPreviewObjectUrl: null,
 };
+
+const ALLOWED_IMAGE_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
 
 // -------------------------------------------------------------
 // Initialization & Session Check
@@ -247,7 +266,7 @@ async function loadMenuItems() {
 
 async function saveMenuItem(event) {
   event.preventDefault();
-  if (state.isSaving) return;
+  if (state.isSaving || state.isUploadingImage) return;
 
   itemFormErrorEl.hidden = true;
   const payload = {
@@ -592,7 +611,168 @@ function showFormError(msg) {
   itemFormErrorEl.hidden = false;
 }
 
-function updateImagePreview(rawUrl) {
+function showUploadError(msg) {
+  uploadErrorTextEl.textContent = msg;
+  uploadErrorTextEl.hidden = false;
+}
+
+function clearUploadError() {
+  uploadErrorTextEl.textContent = "";
+  uploadErrorTextEl.hidden = true;
+}
+
+function setUploadProgress(percent, label) {
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  uploadProgressWrapEl.hidden = false;
+  uploadProgressBarEl.style.width = `${clamped}%`;
+  uploadProgressBarRoleEl.setAttribute("aria-valuenow", String(clamped));
+  uploadProgressTextEl.textContent = label || `Uploading... ${clamped}%`;
+}
+
+function resetUploadUI() {
+  clearUploadError();
+  uploadProgressWrapEl.hidden = true;
+  uploadProgressBarEl.style.width = "0%";
+  uploadProgressBarRoleEl.setAttribute("aria-valuenow", "0");
+  uploadProgressTextEl.textContent = "Uploading... 0%";
+  fieldImageFileEl.value = "";
+  const maxMb = CAFE_CONFIG.cloudinary?.maxFileSizeMB || 5;
+  uploadFileNameEl.textContent = `JPG, PNG, WebP, or GIF (max ${maxMb} MB)`;
+}
+
+function revokeLocalPreviewUrl() {
+  if (state.localPreviewObjectUrl) {
+    URL.revokeObjectURL(state.localPreviewObjectUrl);
+    state.localPreviewObjectUrl = null;
+  }
+}
+
+function setUploadingState(isUploading) {
+  state.isUploadingImage = isUploading;
+  chooseImageBtn.disabled = isUploading;
+  saveItemBtn.disabled = isUploading;
+  if (isUploading) {
+    saveItemBtn.textContent = "Uploading image...";
+  } else {
+    saveItemBtn.textContent =
+      state.editingItemId !== null ? "Save Changes" : "Add Item";
+  }
+}
+
+function handleImageFileSelected(event) {
+  const file = event.target?.files?.[0];
+  if (!file) return;
+
+  clearUploadError();
+
+  const maxSizeMb = Number(CAFE_CONFIG.cloudinary?.maxFileSizeMB) || 5;
+  const maxBytes = maxSizeMb * 1024 * 1024;
+
+  if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+    fieldImageFileEl.value = "";
+    showUploadError("Unsupported file type. Please select a JPG, PNG, WebP, or GIF image.");
+    return;
+  }
+
+  if (file.size > maxBytes) {
+    fieldImageFileEl.value = "";
+    showUploadError(`Image is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is ${maxSizeMb} MB.`);
+    return;
+  }
+
+  const cloudConfig = CAFE_CONFIG.cloudinary || {};
+  if (!cloudConfig.cloudName || !cloudConfig.uploadPreset) {
+    fieldImageFileEl.value = "";
+    showUploadError("Cloudinary upload is not configured in config.js.");
+    return;
+  }
+
+  // Show immediate local preview while preserving fieldImageEl.value until upload succeeds
+  revokeLocalPreviewUrl();
+  if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    state.localPreviewObjectUrl = URL.createObjectURL(file);
+    updateImagePreview(state.localPreviewObjectUrl, "Uploading preview...");
+  }
+
+  uploadFileNameEl.textContent = file.name;
+  uploadToCloudinary(file, cloudConfig);
+}
+
+function uploadToCloudinary(file, cloudConfig) {
+  if (state.activeUploadXhr) {
+    state.activeUploadXhr.abort();
+  }
+
+  const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudConfig.cloudName)}/image/upload`;
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("upload_preset", cloudConfig.uploadPreset);
+  if (cloudConfig.folder) {
+    formData.append("folder", cloudConfig.folder);
+  }
+
+  const xhr = new XMLHttpRequest();
+  state.activeUploadXhr = xhr;
+  setUploadingState(true);
+  setUploadProgress(0, "Uploading... 0%");
+
+  xhr.upload.addEventListener("progress", (evt) => {
+    if (evt.lengthComputable && evt.total > 0) {
+      const pct = (evt.loaded / evt.total) * 100;
+      setUploadProgress(pct, `Uploading... ${Math.round(pct)}%`);
+    }
+  });
+
+  xhr.addEventListener("load", () => {
+    state.activeUploadXhr = null;
+    setUploadingState(false);
+
+    let data = {};
+    try {
+      data = JSON.parse(xhr.responseText || "{}");
+    } catch {
+      data = {};
+    }
+
+    if (xhr.status >= 200 && xhr.status < 300 && data.secure_url) {
+      revokeLocalPreviewUrl();
+      fieldImageEl.value = data.secure_url;
+      setUploadProgress(100, "Upload complete!");
+      updateImagePreview(data.secure_url, "Uploaded image ready.");
+      showToast("Image uploaded to Cloudinary.", "success");
+      return;
+    }
+
+    // Preserve existing image URL if upload fails
+    revokeLocalPreviewUrl();
+    fieldImageFileEl.value = "";
+    uploadProgressWrapEl.hidden = true;
+    updateImagePreview(fieldImageEl.value);
+    const errMsg = data?.error?.message || `Cloudinary upload failed (HTTP ${xhr.status}).`;
+    showUploadError(`${errMsg} Existing image was preserved.`);
+  });
+
+  xhr.addEventListener("error", () => {
+    state.activeUploadXhr = null;
+    setUploadingState(false);
+    revokeLocalPreviewUrl();
+    fieldImageFileEl.value = "";
+    uploadProgressWrapEl.hidden = true;
+    updateImagePreview(fieldImageEl.value);
+    showUploadError("Network error during image upload. Existing image was preserved.");
+  });
+
+  xhr.addEventListener("abort", () => {
+    state.activeUploadXhr = null;
+    setUploadingState(false);
+    revokeLocalPreviewUrl();
+  });
+
+  xhr.open("POST", endpoint);
+  xhr.send(formData);
+}
+
+function updateImagePreview(rawUrl, loadedMessage = "Image preview loaded.") {
   const url = String(rawUrl || "").trim();
   imagePreviewBox.replaceChildren();
 
@@ -601,7 +781,8 @@ function updateImagePreview(rawUrl) {
     empty.className = "preview-empty-text";
     empty.textContent = "No preview";
     imagePreviewBox.appendChild(empty);
-    imagePreviewStatus.textContent = "Enter an image URL above to preview it here.";
+    imagePreviewStatus.textContent =
+      "Upload an image or provide a fallback URL to preview it here.";
     return;
   }
 
@@ -611,7 +792,7 @@ function updateImagePreview(rawUrl) {
   imagePreviewStatus.textContent = "Loading preview...";
 
   img.addEventListener("load", () => {
-    imagePreviewStatus.textContent = "Image preview loaded.";
+    imagePreviewStatus.textContent = loadedMessage;
   });
   img.addEventListener("error", () => {
     imagePreviewBox.replaceChildren();
@@ -635,6 +816,8 @@ function openAddModal() {
   fieldImageEl.value = "";
   fieldAvailableEl.checked = true;
   itemFormErrorEl.hidden = true;
+  fallbackUrlDetailsEl.open = false;
+  resetUploadUI();
   updateImagePreview("");
 
   itemModalBackdrop.hidden = false;
@@ -652,6 +835,11 @@ function openEditModal(item) {
   fieldImageEl.value = item.image || "";
   fieldAvailableEl.checked = item.available !== false;
   itemFormErrorEl.hidden = true;
+  fallbackUrlDetailsEl.open = false;
+  resetUploadUI();
+  if (item.image) {
+    uploadFileNameEl.textContent = "Current image retained unless replaced";
+  }
   updateImagePreview(item.image || "");
 
   itemModalBackdrop.hidden = false;
@@ -660,6 +848,12 @@ function openEditModal(item) {
 }
 
 function closeItemModal() {
+  if (state.activeUploadXhr) {
+    state.activeUploadXhr.abort();
+    state.activeUploadXhr = null;
+  }
+  revokeLocalPreviewUrl();
+  resetUploadUI();
   itemModalBackdrop.hidden = true;
   itemModal.hidden = true;
   state.editingItemId = null;
@@ -732,7 +926,12 @@ function bindEvents() {
   cancelItemBtn.addEventListener("click", closeItemModal);
   itemModalBackdrop.addEventListener("click", closeItemModal);
 
-  fieldImageEl.addEventListener("input", () => updateImagePreview(fieldImageEl.value));
+  chooseImageBtn.addEventListener("click", () => fieldImageFileEl.click());
+  fieldImageFileEl.addEventListener("change", handleImageFileSelected);
+  fieldImageEl.addEventListener("input", () => {
+    clearUploadError();
+    updateImagePreview(fieldImageEl.value);
+  });
   itemForm.addEventListener("submit", saveMenuItem);
 
   closeDeleteModalBtn.addEventListener("click", closeDeleteModal);

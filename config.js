@@ -20,4 +20,12 @@ export const CAFE_CONFIG = {
   // Deployed Google Apps Script Web App URL (/exec) returning menu JSON
   menuApiUrl:
     "https://script.google.com/macros/s/AKfycbxcUYvZsEH7fN8wRfMSiTDRLPSoT_dwOrPymYlr85xwgK_n83XjsPE-MsT24JZ7hvO3Zg/exec",
+
+  // Cloudinary unsigned upload configuration (no API secrets here)
+  cloudinary: {
+    cloudName: "thgjzkcx",
+    uploadPreset: "cafe_menu_upload",
+    folder: "cafe-menu",
+    maxFileSizeMB: 5,
+  },
 };
